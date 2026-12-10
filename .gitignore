@@ -39,3 +39,10 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# personal Excel files
+test-data/
+*.xlsx
+
+# signing key (keep a copy somewhere safe, never commit)
+credentials/
