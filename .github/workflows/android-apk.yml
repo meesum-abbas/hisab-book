@@ -1,6 +1,7 @@
 # Builds the Android APK on GitHub's servers (no Expo queue).
 # Run it from the Actions tab ("Run workflow"), or it runs by itself on a push to main.
-# The APK is under the finished run, in "Artifacts".
+# The APK is under the finished run, in "Artifacts", and on the repo's Releases page
+# (one release per app version, e.g. v1.0.1).
 #
 # Needs two repository secrets (Settings > Secrets and variables > Actions):
 #   ANDROID_KEYSTORE_BASE64    the whole content of credentials/keystore-base64.txt
@@ -12,6 +13,14 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+
+# A newer push cancels a build that is still running.
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+permissions:
+  contents: write # to publish the APK as a release
 
 jobs:
   apk:
@@ -81,3 +90,15 @@ jobs:
           name: Hisaab-Book-apk
           path: out/*.apk
           retention-days: 30
+
+      - name: Publish as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./app.json').expo.version")
+          TAG="v$VERSION"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" out/*.apk --clobber
+          else
+            gh release create "$TAG" out/*.apk --title "Hisaab Book $VERSION" --notes "Android APK. Install over the old app; data is kept."
+          fi
