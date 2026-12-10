@@ -46,3 +46,4 @@ test-data/
 
 # signing key (keep a copy somewhere safe, never commit)
 credentials/
+apk/

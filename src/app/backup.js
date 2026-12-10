@@ -4,7 +4,7 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useData } from '../lib/store';
-import { pickAndReadExcel, shareExcel } from '../lib/excel';
+import { pickExcelFile, readSheets, shareExcel } from '../lib/excel';
 import { money, showDate, toYMD } from '../lib/format';
 import { BigButton, C, Card } from '../components/ui';
 
@@ -15,6 +15,8 @@ export default function Backup() {
   const [found, setFound] = useState(null); // { fileName, ledgers }
   const [chosen, setChosen] = useState({});
   const [open, setOpen] = useState({}); // sheets whose accounts are shown
+  const [file, setFile] = useState(null); // picked workbook, before its sheets are read
+  const [sheetSel, setSheetSel] = useState({}); // sheets ticked on the "Which sheets?" screen
 
   const exportAll = async () => {
     setBusy('Making Excel file…');
@@ -28,32 +30,56 @@ export default function Backup() {
     }
   };
 
-  const openFile = async () => {
-    setBusy('Reading Excel file…');
+  // Reads the chosen sheets and shows the accounts found on them.
+  const readChosen = async (f, names) => {
     try {
-      const res = await pickAndReadExcel();
-      if (!res) return;
+      const res = await readSheets(f, names, setBusy);
       if (!res.ledgers.length) {
         Alert.alert(
           'Nothing found',
-          'No accounts were found in this file. The sheet needs columns named DATE and PARTICULARS, with INCOME and EXPENSES.'
+          names.length === 1
+            ? `No accounts were found on the sheet "${names[0]}". A sheet needs columns like DATE, PARTICULARS, INCOME and EXPENSES (or CREDIT and DEBIT).`
+            : 'No accounts were found on these sheets. A sheet needs columns like DATE, PARTICULARS, INCOME and EXPENSES (or CREDIT and DEBIT).'
         );
         return;
       }
-      // A file with one sheet (or one saved from this app) is ticked already.
-      // A big workbook starts with nothing ticked, so he picks the sheets he wants.
-      const sheetsFound = new Set(res.ledgers.map((l) => l.sheet));
-      const tickAll = res.ownExport || sheetsFound.size === 1;
       const sel = {};
-      if (tickAll) res.ledgers.forEach((l, i) => (sel[i] = true));
+      res.ledgers.forEach((l, i) => (sel[i] = true));
       setChosen(sel);
-      setOpen(sheetsFound.size === 1 ? { [[...sheetsFound][0]]: true } : {});
+      const withData = new Set(res.ledgers.map((l) => l.sheet));
+      setOpen(withData.size === 1 ? { [[...withData][0]]: true } : {});
       setFound(res);
     } catch (e) {
-      Alert.alert('Could not open file', String(e.message || e));
+      Alert.alert('Could not read file', String(e.message || e));
     } finally {
       setBusy('');
     }
+  };
+
+  const openFile = async () => {
+    setBusy('Opening file…');
+    let f;
+    try {
+      f = await pickExcelFile();
+    } catch (e) {
+      setBusy('');
+      Alert.alert('Could not open file', String(e.message || e));
+      return;
+    }
+    if (!f) {
+      setBusy('');
+      return;
+    }
+    // A file saved from this app, or with one sheet: read it straight away.
+    // A big workbook: first ask which sheets he wants (reading all of them is slow).
+    if (f.ownExport || f.sheetNames.length === 1) {
+      setFile(f);
+      await readChosen(f, f.sheetNames);
+      return;
+    }
+    setBusy('');
+    setSheetSel({});
+    setFile(f);
   };
 
   const doImport = (replaceAll) => {
@@ -66,6 +92,7 @@ export default function Backup() {
       importLedgers(picked, replaceAll);
       const n = picked.reduce((t, l) => t + l.entries.length, 0);
       setFound(null);
+      setFile(null);
       Alert.alert('Done ✓', `${picked.length} accounts with ${n} entries were added.`, [
         { text: 'OK', onPress: () => router.dismissTo('/') },
       ]);
@@ -86,7 +113,9 @@ export default function Backup() {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
         <ActivityIndicator size="large" color={C.primary} />
-        <Text style={{ fontSize: 18, marginTop: 14, color: C.muted }}>{busy}</Text>
+        <Text style={{ fontSize: 18, marginTop: 14, color: C.muted, textAlign: 'center', paddingHorizontal: 24, lineHeight: 26 }}>
+          {busy}
+        </Text>
       </View>
     );
   }
@@ -176,7 +205,7 @@ export default function Backup() {
           })}
           {empty.length > 0 && (
             <View style={s.emptyBox}>
-              <Text style={s.emptyHead}>Not read ({empty.length} sheets)</Text>
+              <Text style={s.emptyHead}>Not read ({empty.length} {empty.length === 1 ? 'sheet' : 'sheets'})</Text>
               <Text style={s.emptyText}>
                 These sheets are not money in/out records (lists, notes, prize bonds, leave records), so they are left
                 out: {empty.join(', ')}.
@@ -200,7 +229,65 @@ export default function Backup() {
               disabled={!count}
             />
           )}
-          <BigButton small outline color={C.muted} title="Cancel" onPress={() => setFound(null)} />
+          {file && file.sheetNames.length > 1 && !file.ownExport ? (
+            <BigButton small outline color={C.muted} title="‹ Choose other sheets" onPress={() => setFound(null)} />
+          ) : null}
+          <BigButton
+            small
+            outline
+            color={C.muted}
+            title="Cancel"
+            onPress={() => {
+              setFound(null);
+              setFile(null);
+            }}
+          />
+        </View>
+      </View>
+    );
+  }
+
+  if (file) {
+    const names = file.sheetNames;
+    const picked = names.filter((n) => sheetSel[n]);
+    return (
+      <View style={{ flex: 1 }}>
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 30 }}>
+          <Text style={s.h1}>Which sheets?</Text>
+          <Text style={s.p}>
+            “{file.fileName}” has {names.length} sheets. Tick only the ones you want to bring in — fewer sheets is
+            faster.
+          </Text>
+          <View style={{ marginTop: 10 }}>
+            {names.map((n) => {
+              const on = !!sheetSel[n];
+              return (
+                <Pressable
+                  key={n}
+                  onPress={() => setSheetSel({ ...sheetSel, [n]: !on })}
+                  style={[s.pick, on && { borderColor: C.primary, backgroundColor: C.primaryLight }]}
+                >
+                  <View style={[s.box, on && s.boxOn]}>{on ? <Text style={s.tick}>✓</Text> : null}</View>
+                  <Text style={[s.pickName, { flex: 1 }]}>{n}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </ScrollView>
+        <View style={[s.bottom, { paddingBottom: insets.bottom + 12 }]}>
+          <BigButton
+            title={
+              picked.length
+                ? `Read ${picked.length} ${picked.length === 1 ? 'sheet' : 'sheets'}`
+                : 'Tick the sheets you want'
+            }
+            disabled={!picked.length}
+            onPress={() => {
+              setBusy('Opening…');
+              setTimeout(() => readChosen(file, picked), 50);
+            }}
+          />
+          <BigButton small outline color={C.muted} title="Cancel" onPress={() => setFile(null)} />
         </View>
       </View>
     );

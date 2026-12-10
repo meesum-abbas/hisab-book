@@ -500,17 +500,30 @@ function parseSheet(ws, sheetName, trusted) {
 }
 
 // Returns [{ sheet, name, phone, note, entries: [...] }]
+export const isOwnExport = (wb) => !!(wb.Props && wb.Props.Subject === EXPORT_MARK);
+
+// The accounts on one sheet.
+export function parseOneSheet(wb, name) {
+  return parseSheet(wb.Sheets[name], name, isOwnExport(wb));
+}
+
 export function parseWorkbook(wb) {
-  const trusted = wb.Props && wb.Props.Subject === EXPORT_MARK;
   const all = [];
-  for (const name of wb.SheetNames) {
-    all.push(...parseSheet(wb.Sheets[name], name, trusted));
-  }
+  for (const name of wb.SheetNames) if (wb.Sheets[name]) all.push(...parseOneSheet(wb, name));
   return all;
 }
 
-export function readWorkbookBytes(bytes) {
-  return XLSX.read(bytes, { type: 'array', cellFormula: true, cellDates: false, cellStyles: false, sheetStubs: true });
+// sheets: optional list of sheet names to read (much faster than reading them all).
+export function readWorkbookBytes(bytes, sheets) {
+  const opts = { type: 'array', cellFormula: true, cellDates: false, cellStyles: false, sheetStubs: true };
+  if (sheets) opts.sheets = sheets;
+  return XLSX.read(bytes, opts);
+}
+
+// Only the sheet names (and whether this file was saved by this app). Very quick.
+export function readSheetNames(bytes) {
+  const wb = XLSX.read(bytes, { type: 'array', bookSheets: true, bookProps: true });
+  return { sheetNames: wb.SheetNames, ownExport: isOwnExport(wb) };
 }
 
 // ---------- Export ----------
